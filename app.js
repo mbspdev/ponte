@@ -560,9 +560,9 @@ function getActiveOutput(track) {
 function renderResult(track, candidates = []) {
   el.resultPanel.hidden = false;
 
-  el.trackCover.src = track.cover || track.ytThumbnail || 'icon-192.png';
+  el.trackCover.src = track.cover || track.ytThumbnail || './icon-192.png';
   el.trackCover.onerror = () => {
-    el.trackCover.src = track.ytThumbnail || 'icon-192.png';
+    el.trackCover.src = track.ytThumbnail || './icon-192.png';
   };
   el.trackTitle.textContent = track.title;
   el.trackArtist.textContent = track.artist || 'Artista desconhecido';
@@ -606,7 +606,7 @@ function renderAlternatives(candidates) {
     btn.className = 'alt-item';
 
     const img = document.createElement('img');
-    img.src = cand.cover || 'icon-192.png';
+    img.src = cand.cover || './icon-192.png';
     img.alt = '';
     img.loading = 'lazy';
 
@@ -778,7 +778,7 @@ function renderHistory() {
     mainBtn.className = 'history-main';
 
     const img = document.createElement('img');
-    img.src = item.cover || item.ytThumbnail || 'icon-192.png';
+    img.src = item.cover || item.ytThumbnail || './icon-192.png';
     img.alt = '';
     img.className = 'history-thumb';
     img.loading = 'lazy';
