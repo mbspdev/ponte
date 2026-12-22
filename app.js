@@ -105,7 +105,7 @@ function bindEvents() {
     try {
       const text = await navigator.clipboard.readText();
       if (text && text.trim()) {
-        el.urlInput.value = text.trim();
+        el.urlInput.value = cleanYouTubeUrl(text.trim());
         syncInputButtons();
         showToast('Link colado');
         if (extractYouTubeVideoId(text)) {
@@ -167,7 +167,7 @@ function bindEvents() {
     try {
       const updated = await resolveMatches({
         videoId: state.current.videoId,
-        ytUrl: state.current.ytUrl,
+        ytUrl: stripDrli(state.current.ytUrl),
         ytThumbnail: state.current.ytThumbnail,
         artist,
         title
@@ -220,6 +220,26 @@ function applyModeUI() {
   });
 }
 
+/* ---------- URL Helpers ---------- */
+
+function stripDrli(rawUrl = '') {
+  if (!rawUrl) return '';
+  let cleaned = String(rawUrl).trim().replace(/([?&])drli=1(?=&|$)/gi, '$1');
+  cleaned = cleaned.replace(/[?&]+$/g, '').replace(/\?&/g, '?').replace(/&&+/g, '&');
+  try {
+    const parsed = new URL(cleaned);
+    parsed.searchParams.delete('drli');
+    return parsed.toString();
+  } catch {
+    return cleaned;
+  }
+}
+
+function cleanYouTubeUrl(input = '') {
+  const match = String(input).match(/https?:\/\/[^\s"'<>]+/i);
+  return stripDrli(match ? match[0] : input);
+}
+
 /* ---------- Web Share Target ---------- */
 
 function handleIncomingShare() {
@@ -233,12 +253,12 @@ function handleIncomingShare() {
 
   const videoId = extractYouTubeVideoId(combined);
   if (videoId) {
-    const cleanUrl = `https://music.youtube.com/watch?v=${videoId}`;
+    const cleanUrl = stripDrli(sharedUrl) || `https://music.youtube.com/watch?v=${videoId}`;
     el.urlInput.value = cleanUrl;
     syncInputButtons();
-    processInput(combined, { titleHint: sharedTitle, textHint: sharedText });
+    processInput(combined, { titleHint: sharedTitle, textHint: sharedText, rawYtUrl: cleanUrl });
   } else {
-    el.urlInput.value = sharedUrl || sharedText;
+    el.urlInput.value = stripDrli(sharedUrl || sharedText);
     syncInputButtons();
     showError('O link compartilhado não parece ser do YouTube ou YouTube Music.');
   }
@@ -263,6 +283,9 @@ async function processInput(rawInput, hints = {}) {
     return;
   }
 
+  const cleanYtUrl = stripDrli(hints.rawYtUrl || cleanYouTubeUrl(text))
+    || `https://music.youtube.com/watch?v=${videoId}`;
+
   setLoading(true);
   try {
     const meta = await fetchYouTubeMetadata(videoId, hints);
@@ -270,7 +293,7 @@ async function processInput(rawInput, hints = {}) {
 
     const { track, candidates } = await resolveMatches({
       videoId,
-      ytUrl: `https://music.youtube.com/watch?v=${videoId}`,
+      ytUrl: cleanYtUrl,
       ytThumbnail: meta.thumbnailUrl || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
       artist: parsed.artist,
       title: parsed.title
@@ -299,7 +322,7 @@ export function extractYouTubeVideoId(input) {
   }
 
   const urlMatch = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
-  const candidate = urlMatch ? urlMatch[0] : trimmed;
+  const candidate = stripDrli(urlMatch ? urlMatch[0] : trimmed);
 
   try {
     const parsed = new URL(candidate);
@@ -326,7 +349,7 @@ export function extractYouTubeVideoId(input) {
       }
     }
   } catch {
-    const fallback = trimmed.match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([a-zA-Z0-9_-]{11})/);
+    const fallback = candidate.match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([a-zA-Z0-9_-]{11})/);
     if (fallback && isValidVideoId(fallback[1])) return fallback[1];
   }
 
@@ -442,7 +465,7 @@ async function resolveMatches({ videoId, ytUrl, ytThumbnail, artist, title }) {
 
   const track = {
     videoId,
-    ytUrl,
+    ytUrl: stripDrli(ytUrl),
     ytThumbnail,
     title: finalTitle,
     artist: finalArtist,
@@ -557,6 +580,12 @@ function getActiveOutput(track) {
   };
 }
 
+function buildShareMessage(track) {
+  const ytClean = stripDrli(track.ytUrl) || `https://music.youtube.com/watch?v=${track.videoId}`;
+  const { url: spotifyUrl } = getActiveOutput(track);
+  return `${ytClean}\nabrir no *spotify* ${spotifyUrl}`;
+}
+
 function renderResult(track, candidates = []) {
   el.resultPanel.hidden = false;
 
@@ -661,36 +690,31 @@ function updateOutputUI(track) {
   el.outputUrl.textContent = output.url;
 
   el.openSpotifyLink.href = track.spotifyUrl || track.spotifySearchUrl;
-  el.openYtLink.href = track.ytUrl;
+  el.openYtLink.href = stripDrli(track.ytUrl);
 }
 
 /* ---------- Sharing & Clipboard ---------- */
 
 async function shareCurrent() {
   if (!state.current) return;
-  const { url } = getActiveOutput(state.current);
-  const label = [state.current.title, state.current.artist].filter(Boolean).join(' — ');
+  const message = buildShareMessage(state.current);
 
   if (navigator.share) {
     try {
-      await navigator.share({
-        title: label,
-        text: `${label}`,
-        url
-      });
+      await navigator.share({ text: message });
       return;
     } catch (err) {
       if (err && err.name === 'AbortError') return;
     }
   }
 
-  await copyText(url, 'Link copiado para compartilhar!');
+  await copyText(message, 'Mensagem copiada para compartilhar!');
 }
 
 async function copyCurrent() {
   if (!state.current) return;
-  const { url } = getActiveOutput(state.current);
-  const ok = await copyText(url, 'Link copiado!');
+  const message = buildShareMessage(state.current);
+  const ok = await copyText(message, 'Mensagem copiada!');
   if (ok) {
     el.copyBtnLabel.textContent = 'Copiado!';
     setTimeout(() => {
@@ -740,7 +764,7 @@ function saveHistory(track) {
   const existing = loadHistory().filter((item) => item.videoId !== track.videoId);
   const entry = {
     videoId: track.videoId,
-    ytUrl: track.ytUrl,
+    ytUrl: stripDrli(track.ytUrl),
     ytThumbnail: track.ytThumbnail,
     title: track.title,
     artist: track.artist,
@@ -800,7 +824,7 @@ function renderHistory() {
     mainBtn.addEventListener('click', () => {
       state.current = item;
       state.candidates = [];
-      el.urlInput.value = item.ytUrl;
+      el.urlInput.value = stripDrli(item.ytUrl);
       syncInputButtons();
       renderResult(item, []);
     });
@@ -808,8 +832,8 @@ function renderHistory() {
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
     copyBtn.className = 'history-copy';
-    copyBtn.title = 'Copiar link';
-    copyBtn.setAttribute('aria-label', `Copiar link de ${item.title}`);
+    copyBtn.title = 'Copiar mensagem';
+    copyBtn.setAttribute('aria-label', `Copiar mensagem de ${item.title}`);
     copyBtn.innerHTML = `
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
@@ -817,8 +841,7 @@ function renderHistory() {
       </svg>
     `;
     copyBtn.addEventListener('click', () => {
-      const { url } = getActiveOutput(item);
-      copyText(url, 'Link copiado!');
+      copyText(buildShareMessage(item), 'Mensagem copiada!');
     });
 
     li.append(mainBtn, copyBtn);
