@@ -42,7 +42,6 @@ const el = {
   copyBtn: document.getElementById('copy-btn'),
   copyBtnLabel: document.getElementById('copy-btn-label'),
   openSpotifyLink: document.getElementById('open-spotify-link'),
-  openSonglinkLink: document.getElementById('open-songlink-link'),
   openYtLink: document.getElementById('open-yt-link'),
   historyPanel: document.getElementById('history-panel'),
   historyList: document.getElementById('history-list'),
@@ -79,22 +78,18 @@ async function loadConfig() {
     }
   } else {
     el.modeSpotifyBtn.hidden = true;
-    if (state.mode === 'spotify') {
-      state.mode = 'search';
-    }
+    state.mode = 'search';
   }
 }
 
 function loadSavedMode() {
   const saved = localStorage.getItem(MODE_KEY);
-  return ['search', 'spotify', 'songlink'].includes(saved) ? saved : 'search';
+  return ['search', 'spotify'].includes(saved) ? saved : 'search';
 }
 
 function registerServiceWorker() {
   if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-    navigator.serviceWorker.register('./sw.js').catch(() => {
-      // Service worker registration is optional during non-HTTPS preview
-    });
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 }
 
@@ -134,7 +129,7 @@ function bindEvents() {
 
   el.modeButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
-      const next = btn.dataset.mode;
+      const next = btn.dataset.mode === 'spotify' ? 'spotify' : 'search';
       if (next === state.mode) return;
       state.mode = next;
       localStorage.setItem(MODE_KEY, next);
@@ -248,7 +243,6 @@ function handleIncomingShare() {
     showError('O link compartilhado não parece ser do YouTube ou YouTube Music.');
   }
 
-  // Clean query parameters from address bar without reloading
   window.history.replaceState({}, document.title, window.location.pathname);
 }
 
@@ -300,12 +294,10 @@ export function extractYouTubeVideoId(input) {
   if (!input) return null;
   const trimmed = String(input).trim();
 
-  // Direct 11-char ID fallback
   if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) {
     return trimmed;
   }
 
-  // Extract first URL from Android share text if mixed with prose
   const urlMatch = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
   const candidate = urlMatch ? urlMatch[0] : trimmed;
 
@@ -334,7 +326,6 @@ export function extractYouTubeVideoId(input) {
       }
     }
   } catch {
-    // Regex fallback for URLs missing protocol
     const fallback = trimmed.match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([a-zA-Z0-9_-]{11})/);
     if (fallback && isValidVideoId(fallback[1])) return fallback[1];
   }
@@ -349,7 +340,6 @@ function isValidVideoId(id) {
 async function fetchYouTubeMetadata(videoId, hints = {}) {
   const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
 
-  // 1. Official YouTube oEmbed (supports CORS)
   try {
     const res = await fetch(
       `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`
@@ -362,11 +352,8 @@ async function fetchYouTubeMetadata(videoId, hints = {}) {
         thumbnailUrl: data.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
       };
     }
-  } catch {
-    // Try noembed fallback next
-  }
+  } catch {}
 
-  // 2. noembed.com fallback (CORS *)
   try {
     const res = await fetch(
       `https://noembed.com/embed?url=${encodeURIComponent(canonicalUrl)}`
@@ -381,11 +368,8 @@ async function fetchYouTubeMetadata(videoId, hints = {}) {
         };
       }
     }
-  } catch {
-    // Fall through to share hint
-  }
+  } catch {}
 
-  // 3. Fallback from Android share title/text
   const fallbackTitle = (hints.titleHint || '').replace(/\s*-\s*YouTube Music$/i, '').trim();
   if (fallbackTitle) {
     return {
@@ -407,7 +391,6 @@ export function parseTrackInfo(rawTitle = '', rawAuthor = '') {
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Strip common YouTube noise tags while preserving meaningful modifiers like "(Ao Vivo)" or "Remix"
   const junkPatterns = [
     /\s*[\(\[]\s*(official|oficial)?\s*(music\s*)?(video|clipe|vídeo|audio|áudio|lyric|lyrics|letra|visualizer|hd|4k|8k|remaster|remastered|hq|mv|m\/v|dvd|web\s*clip|full\s*song|complete|video\s*oficial|clipe\s*oficial|áudio\s*oficial|audio\s*oficial|vídeo\s*oficial|letra\s*oficial|video\s*clipe|videoclipe)[^\)\]]*[\)\]]/gi,
     /\s*[\(\[]\s*(4k|hd|remaster(ed)?|explicit|clean|prod\.?\s+[^\)\]]+)\s*[\)\]]/gi,
@@ -419,11 +402,9 @@ export function parseTrackInfo(rawTitle = '', rawAuthor = '') {
     title = title.replace(pattern, '');
   });
 
-  // Remove "ft. ..." / "feat. ..." credits safely (never matching inside words like "Daft Punk")
   const featRegex = /(?:^|[\s\(\[])(?:ft\.|feat\.|ft|feat|featuring)(?=\s)\s+[^\)\]|–—-]+[\)\]]?/gi;
   title = title.replace(featRegex, ' ').trim();
 
-  // Split "Artist - Title" (supports hyphen, en-dash, em-dash)
   let artist = author;
   const dashSplit = title.match(/^(.+?)\s+[–—-]\s+(.+)$/);
   if (dashSplit) {
@@ -435,7 +416,6 @@ export function parseTrackInfo(rawTitle = '', rawAuthor = '') {
     }
   }
 
-  // Final tidy pass
   title = title.replace(/^["'“”]+|["'“”]+$/g, '').replace(/\s+/g, ' ').trim();
   artist = artist.replace(/^["'“”]+|["'“”]+$/g, '').replace(/\s+/g, ' ').trim();
 
@@ -472,7 +452,6 @@ async function resolveMatches({ videoId, ytUrl, ytThumbnail, artist, title }) {
     verified: Boolean(spotifyTrack || best),
     verifiedSource: spotifyTrack ? 'Spotify' : best ? 'Catálogo' : 'YouTube',
     spotifyUrl: spotifyTrack?.url || null,
-    songlinkUrl: `https://song.link/y/${videoId}`,
     spotifySearchUrl: `https://open.spotify.com/search/${encodeURIComponent(searchQuery)}`
   };
 
@@ -491,22 +470,17 @@ async function searchItunes(query, targetArtist, targetTitle) {
     const data = await res.json();
     const results = Array.isArray(data.results) ? data.results : [];
 
-    const scored = results
-      .map((item) => {
-        const cand = {
-          title: item.trackName || '',
-          artist: item.artistName || '',
-          album: item.collectionName || '',
-          year: item.releaseDate ? item.releaseDate.slice(0, 4) : '',
-          cover: (item.artworkUrl100 || '').replace('100x100bb', '600x600bb'),
-          score: scoreCandidate(item.trackName, item.artistName, targetTitle, targetArtist)
-        };
-        return cand;
-      })
+    return results
+      .map((item) => ({
+        title: item.trackName || '',
+        artist: item.artistName || '',
+        album: item.collectionName || '',
+        year: item.releaseDate ? item.releaseDate.slice(0, 4) : '',
+        cover: (item.artworkUrl100 || '').replace('100x100bb', '600x600bb'),
+        score: scoreCandidate(item.trackName, item.artistName, targetTitle, targetArtist)
+      }))
       .filter((c) => c.title && c.score > 0.15)
       .sort((a, b) => b.score - a.score);
-
-    return scored;
   } catch {
     return [];
   }
@@ -577,12 +551,6 @@ function getActiveOutput(track) {
       label: 'Link direto da faixa no Spotify'
     };
   }
-  if (state.mode === 'songlink' && track.songlinkUrl) {
-    return {
-      url: track.songlinkUrl,
-      label: 'Link universal (song.link)'
-    };
-  }
   return {
     url: track.spotifySearchUrl,
     label: 'Busca direta no app do Spotify'
@@ -592,9 +560,9 @@ function getActiveOutput(track) {
 function renderResult(track, candidates = []) {
   el.resultPanel.hidden = false;
 
-  el.trackCover.src = track.cover || track.ytThumbnail || './icon-192.png';
+  el.trackCover.src = track.cover || track.ytThumbnail || './icons/icon-192.png';
   el.trackCover.onerror = () => {
-    el.trackCover.src = track.ytThumbnail || './icon-192.png';
+    el.trackCover.src = track.ytThumbnail || './icons/icon-192.png';
   };
   el.trackTitle.textContent = track.title;
   el.trackArtist.textContent = track.artist || 'Artista desconhecido';
@@ -638,7 +606,7 @@ function renderAlternatives(candidates) {
     btn.className = 'alt-item';
 
     const img = document.createElement('img');
-    img.src = cand.cover || './icon-192.png';
+    img.src = cand.cover || './icons/icon-192.png';
     img.alt = '';
     img.loading = 'lazy';
 
@@ -693,7 +661,6 @@ function updateOutputUI(track) {
   el.outputUrl.textContent = output.url;
 
   el.openSpotifyLink.href = track.spotifyUrl || track.spotifySearchUrl;
-  el.openSonglinkLink.href = track.songlinkUrl;
   el.openYtLink.href = track.ytUrl;
 }
 
@@ -783,7 +750,6 @@ function saveHistory(track) {
     verified: track.verified,
     verifiedSource: track.verifiedSource,
     spotifyUrl: track.spotifyUrl,
-    songlinkUrl: track.songlinkUrl,
     spotifySearchUrl: track.spotifySearchUrl,
     savedAt: Date.now()
   };
@@ -812,7 +778,7 @@ function renderHistory() {
     mainBtn.className = 'history-main';
 
     const img = document.createElement('img');
-    img.src = item.cover || item.ytThumbnail || './icon-192.png';
+    img.src = item.cover || item.ytThumbnail || './icons/icon-192.png';
     img.alt = '';
     img.className = 'history-thumb';
     img.loading = 'lazy';
@@ -889,6 +855,3 @@ function showToast(message) {
 }
 
 init();
-```[cite: 8, 9, 10, 11]
-
-Lembre-se de manter o `config.json` com `"spotifyApi": false` e `"spotifyEndpoint": ""` para não tentar chamar `/api/spotify` no GitHub Pages[cite: 5, 7, 8, 9].
