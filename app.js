@@ -3,7 +3,7 @@ const MODE_KEY = 'ponte.mode.v1';
 const MAX_HISTORY = 12;
 
 const state = {
-  config: { spotifyApi: false, spotifyEndpoint: './api/spotify' },
+  config: { spotifyApi: false, spotifyEndpoint: '' },
   mode: loadSavedMode(),
   current: null,
   candidates: [],
@@ -72,19 +72,22 @@ async function loadConfig() {
     // Keep default client-side-only mode
   }
 
-  if (state.config.spotifyApi) {
+  if (state.config.spotifyApi && state.config.spotifyEndpoint) {
     el.modeSpotifyBtn.hidden = false;
     if (!localStorage.getItem(MODE_KEY)) {
       state.mode = 'spotify';
     }
-  } else if (state.mode === 'spotify') {
-    state.mode = 'songlink';
+  } else {
+    el.modeSpotifyBtn.hidden = true;
+    if (state.mode === 'spotify') {
+      state.mode = 'search';
+    }
   }
 }
 
 function loadSavedMode() {
   const saved = localStorage.getItem(MODE_KEY);
-  return ['songlink', 'search', 'spotify'].includes(saved) ? saved : 'songlink';
+  return ['search', 'spotify', 'songlink'].includes(saved) ? saved : 'search';
 }
 
 function registerServiceWorker() {
@@ -443,7 +446,9 @@ async function resolveMatches({ videoId, ytUrl, ytThumbnail, artist, title }) {
   const query = [artist, title].filter(Boolean).join(' ').trim();
   const [itunesResults, spotifyTrack] = await Promise.all([
     searchItunes(query, artist, title),
-    state.config.spotifyApi ? searchSpotifyBackend(query, artist, title) : Promise.resolve(null)
+    state.config.spotifyApi && state.config.spotifyEndpoint
+      ? searchSpotifyBackend(query, artist, title)
+      : Promise.resolve(null)
   ]);
 
   const best = itunesResults[0] || null;
@@ -508,6 +513,7 @@ async function searchItunes(query, targetArtist, targetTitle) {
 }
 
 async function searchSpotifyBackend(query, artist, title) {
+  if (!state.config.spotifyEndpoint) return null;
   try {
     const params = new URLSearchParams({ q: query, artist, title });
     const res = await fetch(`${state.config.spotifyEndpoint}?${params.toString()}`);
@@ -565,21 +571,21 @@ function scoreCandidate(candTitle, candArtist, targetTitle, targetArtist) {
 /* ---------- Rendering ---------- */
 
 function getActiveOutput(track) {
-  if (state.mode === 'spotify' && track.spotifyUrl) {
+  if (state.mode === 'spotify' && track.spotifyUrl && state.config.spotifyApi) {
     return {
       url: track.spotifyUrl,
       label: 'Link direto da faixa no Spotify'
     };
   }
-  if (state.mode === 'search') {
+  if (state.mode === 'songlink' && track.songlinkUrl) {
     return {
-      url: track.spotifySearchUrl,
-      label: 'Busca direta no app do Spotify'
+      url: track.songlinkUrl,
+      label: 'Link universal (song.link)'
     };
   }
   return {
-    url: track.songlinkUrl,
-    label: 'Link universal (abre a faixa exata no Spotify)'
+    url: track.spotifySearchUrl,
+    label: 'Busca direta no app do Spotify'
   };
 }
 
@@ -664,7 +670,7 @@ function renderAlternatives(candidates) {
         spotifySearchUrl: `https://open.spotify.com/search/${encodeURIComponent(searchQuery)}`
       };
 
-      if (state.config.spotifyApi) {
+      if (state.config.spotifyApi && state.config.spotifyEndpoint) {
         const sp = await searchSpotifyBackend(searchQuery, cand.artist, cand.title);
         if (sp?.url) {
           state.current.spotifyUrl = sp.url;
@@ -883,3 +889,6 @@ function showToast(message) {
 }
 
 init();
+```[cite: 8, 9, 10, 11]
+
+Lembre-se de manter o `config.json` com `"spotifyApi": false` e `"spotifyEndpoint": ""` para não tentar chamar `/api/spotify` no GitHub Pages[cite: 5, 7, 8, 9].
