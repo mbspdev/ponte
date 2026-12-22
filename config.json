@@ -1,0 +1,4 @@
+{
+  "spotifyApi": false,
+  "spotifyEndpoint": "./api/spotify"
+}
